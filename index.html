@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OCR Extractor — Texto desde imágenes y PDFs</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f0f0f;
+    --surface: #1a1a1a;
+    --surface2: #242424;
+    --border: rgba(255,255,255,0.08);
+    --border2: rgba(255,255,255,0.15);
+    --text: #f0f0f0;
+    --text2: #888;
+    --text3: #555;
+    --accent: #e8ff47;
+    --accent-dim: rgba(232,255,71,0.12);
+    --danger: #ff5b5b;
+    --success: #4dffb0;
+    --radius: 12px;
+    --radius-sm: 8px;
+    font-size: 16px;
+  }
+
+  html, body { height: 100%; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── TOP BAR ─────────────────────────── */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .logo {
+    display: flex; align-items: center; gap: 10px;
+  }
+  .logo-mark {
+    width: 32px; height: 32px; background: var(--accent);
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .logo-mark svg { color: #0f0f0f; }
+  .logo-name { font-size: 15px; font-weight: 600; letter-spacing: -0.3px; }
+  .logo-name span { color: var(--accent); }
+
+  .api-status {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; color: var(--text2);
+    cursor: pointer;
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    transition: border-color 0.2s;
+  }
+  .api-status:hover { border-color: var(--border2); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text3); }
+  .dot.ok { background: var(--success); box-shadow: 0 0 6px var(--success); }
+
+  /* ── MAIN LAYOUT ─────────────────────── */
+  .main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    overflow: hidden;
+  }
+
+  .panel {
+    padding: 28px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    overflow-y: auto;
+  }
+  .panel-left { border-right: 1px solid var(--border); }
+
+  .panel-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text3);
+    margin-bottom: -8px;
+  }
+
+  /* ── DROP ZONE ───────────────────────── */
+  .drop-zone {
+    border: 1.5px dashed var(--border2);
+    border-radius: var(--radius);
+    padding: 40px 20px;
+    text-align: center;
+    cursor: pointer;
+    position: relative;
+    transition: border-color 0.2s, background 0.2s;
+    background: var(--surface);
+  }
+  .drop-zone:hover, .drop-zone.over {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .drop-zone input {
+    position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+  }
+  .drop-icon {
+    width: 48px; height: 48px; margin: 0 auto 14px;
+    background: var(--surface2);
+    border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .drop-icon svg { opacity: 0.6; }
+  .drop-title { font-size: 14px; font-weight: 500; margin-bottom: 5px; }
+  .drop-sub { font-size: 12px; color: var(--text2); }
+
+  /* ── FILE LIST ───────────────────────── */
+  .file-list { display: flex; flex-direction: column; gap: 8px; }
+  .file-item {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .file-thumb {
+    width: 36px; height: 36px; border-radius: 6px;
+    background: var(--surface2);
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  .file-thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .file-thumb .ft-icon { font-size: 18px; }
+  .file-meta { flex: 1; min-width: 0; }
+  .file-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-size { font-size: 11px; color: var(--text2); margin-top: 1px; }
+  .file-state { font-size: 11px; font-weight: 500; margin-top: 2px; }
+  .file-state.pending { color: var(--text3); }
+  .file-state.processing { color: var(--accent); }
+  .file-state.done { color: var(--success); }
+  .file-state.error { color: var(--danger); }
+  .file-rm { background: none; border: none; cursor: pointer; color: var(--text3); padding: 4px; border-radius: 4px; line-height: 1; font-size: 16px; }
+  .file-rm:hover { color: var(--text); background: var(--surface2); }
+
+  /* ── BUTTONS ─────────────────────────── */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 11px 20px;
+    border-radius: var(--radius-sm);
+    font-size: 13px; font-weight: 600;
+    cursor: pointer; border: none;
+    transition: opacity 0.15s, transform 0.1s;
+    width: 100%;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.3; cursor: not-allowed; transform: none; }
+  .btn-primary { background: var(--accent); color: #0f0f0f; }
+  .btn-primary:hover:not(:disabled) { opacity: 0.9; }
+  .btn-ghost {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .btn-ghost:hover:not(:disabled) { border-color: var(--border2); background: var(--surface2); }
+
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* ── PROGRESS ─────────────────────────── */
+  .progress-wrap { display: none; }
+  .progress-wrap.show { display: block; }
+  .progress-bar-bg {
+    height: 3px; background: var(--surface2); border-radius: 2px; overflow: hidden;
+  }
+  .progress-bar { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.4s; width: 0%; }
+  .progress-label { font-size: 11px; color: var(--text2); margin-top: 6px; }
+
+  /* ── RIGHT PANEL ─────────────────────── */
+  .result-area {
+    width: 100%; flex: 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px;
+    font-size: 13px;
+    line-height: 1.7;
+    font-family: 'Menlo', 'Consolas', monospace;
+    color: var(--text);
+    resize: none;
+    outline: none;
+    min-height: 300px;
+    transition: border-color 0.2s;
+  }
+  .result-area:focus { border-color: var(--border2); }
+  .result-area::placeholder { color: var(--text3); }
+
+  .meta-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--text2);
+  }
+
+  /* ── TABS ───────────────────────────── */
+  .tabs { display: flex; gap: 4px; }
+  .tab-btn {
+    padding: 5px 12px; font-size: 12px; font-weight: 500;
+    border-radius: 6px; border: none; cursor: pointer;
+    background: transparent; color: var(--text2); transition: all 0.15s;
+  }
+  .tab-btn.active { background: var(--surface2); color: var(--text); }
+
+  /* ── MODAL ───────────────────────────── */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100; padding: 20px;
+  }
+  .modal-backdrop.hidden { display: none; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border2);
+    border-radius: var(--radius);
+    padding: 28px;
+    width: 100%; max-width: 420px;
+  }
+  .modal h2 { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+  .modal p { font-size: 13px; color: var(--text2); line-height: 1.6; margin-bottom: 20px; }
+  .modal label { font-size: 12px; font-weight: 500; color: var(--text2); display: block; margin-bottom: 6px; }
+  .modal input[type="password"], .modal input[type="text"] {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border2);
+    border-radius: var(--radius-sm);
+    padding: 10px 14px;
+    font-size: 14px;
+    color: var(--text);
+    outline: none;
+    margin-bottom: 16px;
+    transition: border-color 0.2s;
+    font-family: monospace;
+  }
+  .modal input:focus { border-color: var(--accent); }
+  .modal-note {
+    font-size: 11px; color: var(--text3);
+    margin-top: 12px; line-height: 1.6;
+  }
+  .modal-note a { color: var(--accent); text-decoration: none; }
+
+  /* ── TOAST ───────────────────────────── */
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: var(--surface2); border: 1px solid var(--border2);
+    padding: 10px 18px; border-radius: 20px;
+    font-size: 13px; z-index: 200;
+    transition: opacity 0.3s;
+    pointer-events: none;
+  }
+  .toast.hidden { opacity: 0; }
+
+  /* ── RESPONSIVE ─────────────────────── */
+  @media (max-width: 768px) {
+    .main { grid-template-columns: 1fr; }
+    .panel-left { border-right: none; border-bottom: 1px solid var(--border); }
+    .panel { padding: 20px 16px; }
+    .topbar { padding: 12px 16px; }
+  }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+  .spinner-inline {
+    display: inline-block; width: 13px; height: 13px;
+    border: 1.5px solid rgba(15,15,15,0.3);
+    border-top-color: #0f0f0f;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    vertical-align: middle;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .empty-state {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    color: var(--text3); font-size: 13px; text-align: center; gap: 10px;
+  }
+  .empty-state svg { opacity: 0.2; }
+</style>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<header class="topbar">
+  <div class="logo">
+    <div class="logo-mark">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+        <rect x="2" y="2" width="6" height="8" rx="1" fill="#0f0f0f"/>
+        <rect x="10" y="2" width="6" height="5" rx="1" fill="#0f0f0f"/>
+        <rect x="2" y="12" width="14" height="4" rx="1" fill="#0f0f0f"/>
+      </svg>
+    </div>
+    <span class="logo-name">OCR<span>Extractor</span></span>
+  </div>
+  <div class="api-status" onclick="openApiModal()" id="apiStatus">
+    <div class="dot" id="apiDot"></div>
+    <span id="apiLabel">Configurar API</span>
+  </div>
+</header>
+
+<!-- MAIN -->
+<div class="main">
+
+  <!-- LEFT: UPLOAD -->
+  <div class="panel panel-left">
+    <div class="panel-title">Archivos</div>
+
+    <div class="drop-zone" id="dropZone">
+      <input type="file" id="fileInput" accept="image/*,.pdf" multiple>
+      <div class="drop-icon">
+        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path d="M12 16V8m-4 4 4-4 4 4M6 20h12a2 2 0 0 0 2-2V8l-5-5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>
+        </svg>
+      </div>
+      <div class="drop-title">Arrastra archivos aquí</div>
+      <div class="drop-sub">JPG · PNG · WEBP · GIF · PDF</div>
+    </div>
+
+    <div class="file-list" id="fileList"></div>
+
+    <div class="progress-wrap" id="progressWrap">
+      <div class="progress-bar-bg"><div class="progress-bar" id="progressBar"></div></div>
+      <div class="progress-label" id="progressLabel">Procesando...</div>
+    </div>
+
+    <button class="btn btn-primary" id="extractBtn" disabled onclick="runExtraction()">
+      <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4M16 3h5v5M10 14 21 3"/>
+      </svg>
+      Extraer texto con IA
+    </button>
+  </div>
+
+  <!-- RIGHT: RESULT -->
+  <div class="panel">
+    <div class="panel-title">Resultado</div>
+
+    <div class="meta-row">
+      <div class="tabs" id="tabs" style="visibility:hidden">
+        <button class="tab-btn active" onclick="switchTab('all')">Todo</button>
+        <button class="tab-btn" onclick="switchTab('sep')">Por archivo</button>
+      </div>
+      <span id="charCount" style="font-size:11px;color:var(--text3)"></span>
+    </div>
+
+    <div id="viewAll" style="display:flex;flex-direction:column;flex:1;gap:10px">
+      <textarea class="result-area" id="textOutput" placeholder="El texto extraído aparecerá aquí. Puedes editarlo antes de exportar."></textarea>
+    </div>
+
+    <div id="viewSep" style="display:none;flex-direction:column;gap:12px;flex:1;overflow-y:auto" id="sepView"></div>
+
+    <div class="btn-row">
+      <button class="btn btn-ghost" id="excelBtn" disabled onclick="exportExcel()">
+        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="18" height="18" rx="2"/>
+          <path d="M7 7l3 5-3 5m4 0h6m-6-5h6"/>
+        </svg>
+        Exportar Excel
+      </button>
+      <button class="btn btn-ghost" id="wordBtn" disabled onclick="exportWord()">
+        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="18" height="18" rx="2"/>
+          <path d="M7 7h10M7 12h10M7 17h6"/>
+        </svg>
+        Exportar Word
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- API KEY MODAL -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal">
+    <h2>Clave de API</h2>
+    <p>Para extraer texto con IA necesitas una clave de Anthropic. Se guarda solo en tu navegador.</p>
+    <label>API Key</label>
+    <input type="password" id="apiKeyInput" placeholder="sk-ant-api03-...">
+    <button class="btn btn-primary" onclick="saveApiKey()">Guardar y continuar</button>
+    <div class="modal-note">
+      Obtén tu clave en <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a>.
+      Tu clave nunca se envía a ningún servidor propio — se usa directamente desde tu navegador.
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div class="toast hidden" id="toast"></div>
+
+<script>
+/* ── STATE ───────────────────────────────────────── */
+let files = [];
+let results = [];
+let apiKey = localStorage.getItem('ocr_api_key') || '';
+let currentTab = 'all';
+
+/* ── INIT ─────────────────────────────────────────── */
+function init() {
+  updateApiStatus();
+  if (!apiKey) {
+    document.getElementById('modalBackdrop').classList.remove('hidden');
+  } else {
+    document.getElementById('modalBackdrop').classList.add('hidden');
+  }
+
+  // drag & drop
+  const dz = document.getElementById('dropZone');
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+  dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('over'); addFiles(Array.from(e.dataTransfer.files)); });
+  document.getElementById('fileInput').addEventListener('change', e => addFiles(Array.from(e.target.files)));
+
+  document.getElementById('textOutput').addEventListener('input', updateCharCount);
+}
+
+/* ── API KEY ─────────────────────────────────────── */
+function openApiModal() {
+  document.getElementById('apiKeyInput').value = apiKey;
+  document.getElementById('modalBackdrop').classList.remove('hidden');
+}
+function saveApiKey() {
+  const val = document.getElementById('apiKeyInput').value.trim();
+  if (!val.startsWith('sk-')) { showToast('Clave inválida'); return; }
+  apiKey = val;
+  localStorage.setItem('ocr_api_key', apiKey);
+  document.getElementById('modalBackdrop').classList.add('hidden');
+  updateApiStatus();
+  showToast('API configurada ✓');
+}
+function updateApiStatus() {
+  document.getElementById('apiDot').className = 'dot' + (apiKey ? ' ok' : '');
+  document.getElementById('apiLabel').textContent = apiKey ? 'API conectada' : 'Configurar API';
+}
+
+/* ── FILES ───────────────────────────────────────── */
+function addFiles(newFiles) {
+  newFiles.forEach(f => {
+    if (!files.find(x => x.name === f.name && x.size === f.size)) files.push(f);
+  });
+  renderFiles();
+}
+
+function removeFile(i) {
+  files.splice(i, 1);
+  results = results.filter((_, idx) => idx !== i);
+  renderFiles();
+  renderResults();
+}
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function renderFiles() {
+  const list = document.getElementById('fileList');
+  list.innerHTML = '';
+  files.forEach((f, i) => {
+    const isPdf = f.type === 'application/pdf';
+    const div = document.createElement('div');
+    div.className = 'file-item';
+    const st = results[i];
+    const stateClass = !st ? 'pending' : st.loading ? 'processing' : st.error ? 'error' : 'done';
+    const stateText = !st ? 'En cola' : st.loading ? 'Procesando...' : st.error ? 'Error' : 'Listo';
+    div.innerHTML = `
+      <div class="file-thumb" id="thumb-${i}">
+        ${isPdf ? '<span class="ft-icon">📄</span>' : '<span class="ft-icon">🖼</span>'}
+      </div>
+      <div class="file-meta">
+        <div class="file-name">${f.name}</div>
+        <div class="file-size">${fmtSize(f.size)}</div>
+        <div class="file-state ${stateClass}">${stateText}</div>
+      </div>
+      <button class="file-rm" onclick="removeFile(${i})" title="Quitar">×</button>`;
+    list.appendChild(div);
+
+    // image preview
+    if (!isPdf) {
+      const reader = new FileReader();
+      reader.onload = e => {
+        const el = document.getElementById(`thumb-${i}`);
+        if (el) el.innerHTML = `<img src="${e.target.result}" alt="">`;
+      };
+      reader.readAsDataURL(f);
+    }
+  });
+  document.getElementById('extractBtn').disabled = files.length === 0;
+}
+
+/* ── EXTRACTION ──────────────────────────────────── */
+async function toBase64(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result.split(',')[1]);
+    r.onerror = rej;
+    r.readAsDataURL(file);
+  });
+}
+
+async function runExtraction() {
+  if (!apiKey) { openApiModal(); return; }
+  if (!files.length) return;
+
+  results = files.map(() => ({ loading: true, text: '', error: null }));
+  renderFiles();
+  renderResults();
+
+  document.getElementById('extractBtn').disabled = true;
+  document.getElementById('excelBtn').disabled = true;
+  document.getElementById('wordBtn').disabled = true;
+
+  const prog = document.getElementById('progressWrap');
+  prog.classList.add('show');
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    setProgress(i, files.length, f.name);
+
+    try {
+      const b64 = await toBase64(f);
+      const isPdf = f.type === 'application/pdf';
+      const contentBlock = isPdf
+        ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } }
+        : { type: 'image', source: { type: 'base64', media_type: f.type || 'image/jpeg', data: b64 } };
+
+      const resp = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 4000,
+          messages: [{
+            role: 'user',
+            content: [
+              contentBlock,
+              { type: 'text', text: 'Extrae todo el texto visible en este archivo de forma precisa. Devuelve únicamente el texto extraído respetando párrafos, saltos de línea y estructura. Si hay tablas usa tabulaciones. No añadas comentarios ni explicaciones, solo el texto.' }
+            ]
+          }]
+        })
+      });
+
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err?.error?.message || `HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+      results[i] = { loading: false, text, error: null };
+    } catch (e) {
+      results[i] = { loading: false, text: '', error: e.message };
+    }
+
+    renderFiles();
+    renderResults();
+  }
+
+  setProgress(files.length, files.length, 'Completado');
+  setTimeout(() => prog.classList.remove('show'), 1500);
+  document.getElementById('extractBtn').disabled = false;
+  document.getElementById('excelBtn').disabled = false;
+  document.getElementById('wordBtn').disabled = false;
+  showToast(`${files.length} archivo(s) procesado(s) ✓`);
+}
+
+function setProgress(done, total, name) {
+  document.getElementById('progressBar').style.width = `${Math.round((done / total) * 100)}%`;
+  document.getElementById('progressLabel').textContent = done < total ? `Procesando ${done + 1}/${total}: ${name}` : '¡Completado!';
+}
+
+/* ── RENDER RESULTS ──────────────────────────────── */
+function renderResults() {
+  const allText = results.map((r, i) => {
+    if (!r || r.loading) return '';
+    if (r.error) return results.length > 1 ? `=== ${files[i]?.name || 'Archivo ' + (i+1)} ===\n[Error: ${r.error}]` : `[Error: ${r.error}]`;
+    return results.length > 1 ? `=== ${files[i]?.name || 'Archivo ' + (i+1)} ===\n${r.text}` : r.text;
+  }).filter(Boolean).join('\n\n');
+
+  document.getElementById('textOutput').value = allText;
+  updateCharCount();
+
+  // per-file view
+  const sep = document.getElementById('viewSep');
+  sep.innerHTML = '';
+  results.forEach((r, i) => {
+    if (!r || r.loading) return;
+    const div = document.createElement('div');
+    div.style.cssText = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;';
+    div.innerHTML = `
+      <div style="padding:8px 12px;background:var(--surface2);border-bottom:1px solid var(--border);font-size:11px;font-weight:600;letter-spacing:0.05em;color:var(--text2);text-transform:uppercase">
+        ${files[i]?.name || 'Archivo ' + (i+1)}
+      </div>
+      <textarea style="width:100%;min-height:140px;padding:12px;font-size:12px;font-family:Menlo,Consolas,monospace;line-height:1.6;background:transparent;border:none;color:var(--text);resize:vertical;outline:none;" readonly>${r.error ? '[Error: ' + r.error + ']' : r.text}</textarea>`;
+    sep.appendChild(div);
+  });
+
+  const hasResults = results.some(r => r && !r.loading && !r.error);
+  document.getElementById('tabs').style.visibility = (results.length > 1 && hasResults) ? 'visible' : 'hidden';
+}
+
+function updateCharCount() {
+  const len = document.getElementById('textOutput').value.length;
+  document.getElementById('charCount').textContent = len ? `${len.toLocaleString()} caracteres` : '';
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', (i === 0) === (tab === 'all')));
+  document.getElementById('viewAll').style.display = tab === 'all' ? 'flex' : 'none';
+  document.getElementById('viewSep').style.display = tab === 'sep' ? 'flex' : 'none';
+}
+
+/* ── EXPORTS ─────────────────────────────────────── */
+function exportExcel() {
+  const wb = XLSX.utils.book_new();
+
+  if (results.length <= 1) {
+    const text = document.getElementById('textOutput').value;
+    const rows = text.split('\n').map(l => [l]);
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [{ wch: 100 }];
+    XLSX.utils.book_append_sheet(wb, ws, 'Texto extraído');
+  } else {
+    results.forEach((r, i) => {
+      if (!r || r.error) return;
+      const rows = r.text.split('\n').map(l => [l]);
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [{ wch: 100 }];
+      const name = (files[i]?.name || `Archivo ${i+1}`).replace(/[\\/*\[\]?:]/g, '').slice(0, 31);
+      XLSX.utils.book_append_sheet(wb, ws, name || `Hoja ${i+1}`);
+    });
+    const allText = document.getElementById('textOutput').value;
+    const allRows = allText.split('\n').map(l => [l]);
+    const wsAll = XLSX.utils.aoa_to_sheet(allRows);
+    wsAll['!cols'] = [{ wch: 100 }];
+    XLSX.utils.book_append_sheet(wb, wsAll, 'Todo');
+  }
+
+  XLSX.writeFile(wb, 'texto_extraido.xlsx');
+  showToast('Excel descargado ✓');
+}
+
+function exportWord() {
+  const text = document.getElementById('textOutput').value;
+  const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const body = text.split('\n').map(l =>
+    `<p style="font-family:Calibri,sans-serif;font-size:11pt;margin:0 0 6pt 0;">${esc(l)||'&nbsp;'}</p>`
+  ).join('');
+
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office"
+    xmlns:w="urn:schemas-microsoft-com:office:word"
+    xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="utf-8"><title>Texto extraído</title>
+<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
+<style>body{margin:2.5cm;font-family:Calibri,sans-serif;}</style></head>
+<body>${body}</body></html>`;
+
+  const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'texto_extraido.doc'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  showToast('Word descargado ✓');
+}
+
+/* ── TOAST ───────────────────────────────────────── */
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 2500);
+}
+
+/* ── CLOSE MODAL ON BACKDROP CLICK ──────────────── */
+document.getElementById('modalBackdrop').addEventListener('click', function(e) {
+  if (e.target === this && apiKey) this.classList.add('hidden');
+});
+
+document.getElementById('apiKeyInput').addEventListener('keydown', e => { if (e.key === 'Enter') saveApiKey(); });
+
+init();
+</script>
+</body>
+</html>
